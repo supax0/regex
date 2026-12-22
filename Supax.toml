@@ -1,0 +1,14 @@
+[package]
+name = "regex"
+version = "0.1.2"
+description = "Regular expressions matched in linear time"
+license = "MIT"
+repository = "https://github.com/supax0/regex"
+
+[package.names]
+ar = "تعبيرات_نمطية"
+
+[dependencies]
+
+[lib]
+path = "src/regex.sn"
