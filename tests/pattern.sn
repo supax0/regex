@@ -1,0 +1,217 @@
+// regex.pattern: literals, classes, the \d \w \s sets (with Arabic-Indic
+// digits and Arabic letters), anchors and word boundaries, groups, named
+// groups, alternation in leftmost-first order, greedy and lazy repetition,
+// counted repetition, the i, m and s flags, full matches, find_all with
+// empty matches, replacement with $n and ${name}, split, escape, the error
+// kinds with their offsets, and a pattern that takes exponential time in a
+// backtracking matcher, matched here in one pass.
+import std.debug.assert;
+import std.debug.location;
+import regex.pattern;
+import std.text.compare;
+import std.text.from_bytes;
+import std.io.print;
+
+def compile(p: string): regex {
+    match regex_compile(&p) with
+    | result.ok(r) -> { return r; }
+    | result.err(_) -> { print(&p); return regex_compile_or_empty(); };
+}
+
+def regex_compile_or_empty(): regex {
+    let empty: string = "";
+    match regex_compile(&empty) with
+    | result.ok(r) -> { return r; }
+    | result.err(_) -> { return regex_compile_or_empty(); };
+}
+
+// The first match of p in t, as text; "<none>" when there is none.
+def first(p: string, t: string): string {
+    let r: regex = compile(p);
+    match regex_find(&r, &t) with
+    | option.some(m) -> {
+        match regex_group_text(&m, &t, 0) with
+        | option.some(s) -> { return s; }
+        | option.none -> { return "<none>"; };
+    }
+    | option.none -> { return "<none>"; };
+}
+
+def group(p: string, t: string, n: uint): string {
+    let r: regex = compile(p);
+    match regex_find(&r, &t) with
+    | option.some(m) -> {
+        match regex_group_text(&m, &t, n) with
+        | option.some(s) -> { return s; }
+        | option.none -> { return "<unset>"; };
+    }
+    | option.none -> { return "<none>"; };
+}
+
+@@track_caller
+def expect(got: string, want: string, _place: source_location): unit {
+    assert_with_message(texts_equal(&got, &want), &got);
+}
+
+def fails_with(p: string, kind: regex_error_kind, offset: uint): bool {
+    match regex_compile(&p) with
+    | result.ok(_) -> { return false; }
+    | result.err(e) -> { return regex_error_kind_of(&e) == kind && regex_error_offset(&e) == offset; };
+}
+
+@@test
+def literals_and_classes(): unit {
+    // Literals, dot, classes.
+    expect(first("abc", "xxabcxx"), "abc");
+    expect(first("a.c", "a\nc abc"), "abc");
+    expect(first("[b-d]+", "aabcdde"), "bcdd");
+    expect(first("[^a-c]+", "abcxyzabc"), "xyz");
+    expect(first("[]a]+", "x]a]y"), "]a]");
+    expect(first("[a-]+", "x-a-y"), "-a-");
+    expect(first("\\d+", "room 42b"), "42");
+    expect(first("\\d+", "رقم ١٢٣ هنا"), "١٢٣");
+    expect(first("\\w+", "  سلطان 1 "), "سلطان");
+    expect(first("\\s+\\S", "a \t b"), " \t b");
+    expect(first("[\\d.]+", "v1.25!"), "1.25");
+    expect(first("\\x41\\x{1F600}", "zA😀"), "A😀");
+    expect(first("\\.\\*", "a.*b"), ".*");
+}
+
+@@test
+def anchors_and_boundaries(): unit {
+    // Anchors and boundaries.
+    expect(first("^ab", "ab ab"), "ab");
+    expect(first("^b", "ab"), "<none>");
+    expect(first("b$", "ab\nb"), "b");
+    expect(first("(?m)^b$", "a\nb\nc"), "b");
+    expect(first("\\bcat\\b", "concat cat"), "cat");
+    let r_boundary: regex = compile("\\bcat\\b");
+    let t_boundary: string = "concat cat";
+    match regex_find(&r_boundary, &t_boundary) with
+    | option.some(m) -> { assert(regex_match_start(&m) == 7); }
+    | option.none -> { assert(false); };
+    expect(first("\\Bat", "at cat"), "at");
+}
+
+@@test
+def groups_and_alternation(): unit {
+    // Groups and alternation.
+    expect(group("(\\w+)@(\\w+)", "mail: ali@example", 2), "example");
+    expect(group("(a)|(b)", "b", 1), "<unset>");
+    expect(group("(a)|(b)", "b", 2), "b");
+    expect(first("a|ab", "ab"), "a");
+    expect(first("ab|a", "ab"), "ab");
+    expect(group("(?:ab)+(c)", "ababc", 1), "c");
+    let r_named: regex = compile("(?<year>\\d{4})-(?P<month>\\d{2})");
+    let year: string = "year";
+    let month: string = "month";
+    match regex_group_index(&r_named, &month) with
+    | option.some(n) -> { assert(n == 2); }
+    | option.none -> { assert(false); };
+    assert(regex_group_count(&r_named) == 2);
+    match regex_group_index(&r_named, &year) with
+    | option.some(n) -> { assert(n == 1); }
+    | option.none -> { assert(false); };
+}
+
+@@test
+def repetition(): unit {
+    // Repetition.
+    expect(first("<.+>", "<a><b>"), "<a><b>");
+    expect(first("<.+?>", "<a><b>"), "<a>");
+    expect(first("a{3}", "aaaaa"), "aaa");
+    expect(first("a{2,}", "aaaaa"), "aaaaa");
+    expect(first("a{2,3}", "aaaaa"), "aaa");
+    expect(first("a{2,3}?", "aaaaa"), "aa");
+    expect(first("x{,2}", "x{,2}"), "x{,2}");
+    expect(first("colou?r", "color"), "color");
+}
+
+@@test
+def flags(): unit {
+    // Flags.
+    expect(first("(?i)hello", "Say HeLLo"), "HeLLo");
+    expect(first("(?i)[a-c]+", "xABCd"), "ABC");
+    expect(first("a(?i:b)c", "aBc abC"), "aBc");
+    expect(first("(?s)a.c", "a\nc"), "a\nc");
+}
+
+@@test
+def full_matches(): unit {
+    // Full match.
+    let r_full: regex = compile("a|ab");
+    let ab: string = "ab";
+    assert(regex_full_match(&r_full, &ab));
+    let abc: string = "abc";
+    assert(!regex_full_match(&r_full, &abc));
+    assert(regex_is_match(&r_full, &abc));
+}
+
+@@test
+def every_match_is_found(): unit {
+    // find_all, replace, split.
+    let r_digits: regex = compile("\\d+");
+    let t_digits: string = "a1b22c333";
+    let all: vector regex_match = regex_find_all(&r_digits, &t_digits);
+    assert(length(all) == 3);
+    let r_empty: regex = compile("x*");
+    let t_empty: string = "axb";
+    let empties: vector regex_match = regex_find_all(&r_empty, &t_empty);
+    // At 0 (empty), 1 ("x"), 2 (empty), 3 (empty).
+    assert(length(empties) == 4);
+}
+
+@@test
+def matches_are_replaced(): unit {
+    let date: regex = compile("(?<y>\\d{4})-(\\d{2})");
+    let dates: string = "on 2024-05 and 2025-12";
+    let swapped_rule: string = "$2/${y} ($$)";
+    expect(regex_replace_all(&date, &dates, &swapped_rule), "on 05/2024 ($) and 12/2025 ($)");
+    let first_rule: string = "<$0>";
+    expect(regex_replace_first(&date, &dates, &first_rule), "on <2024-05> and 2025-12");
+}
+
+@@test
+def text_is_split(): unit {
+    let comma: regex = compile("\\s*,\\s*");
+    let list: string = "a , b,c ,d";
+    let parts: vector string = regex_split(&comma, &list);
+    if (length(parts) != 4) { assert(false); } else {
+        expect(copy_text(&parts[2]), "c");
+    };
+}
+
+@@test
+def special_characters_are_escaped(): unit {
+    let special: string = "1+1=2?";
+    let escaped: string = regex_escape(&special);
+    let r_escaped: regex = compile(escaped);
+    let sentence: string = "is 1+1=2? yes";
+    assert(regex_is_match(&r_escaped, &sentence));
+}
+
+@@test
+def malformed_patterns_are_rejected(): unit {
+    // Errors.
+    assert(fails_with("(ab", regex_error_kind.unclosed_group(), 3));
+    assert(fails_with("ab)", regex_error_kind.unmatched_close(), 2));
+    assert(fails_with("[ab", regex_error_kind.unclosed_class(), 3));
+    assert(fails_with("*a", regex_error_kind.nothing_to_repeat(), 0));
+    assert(fails_with("a{3,2}", regex_error_kind.invalid_repeat_count(), 6));
+    assert(fails_with("[z-a]", regex_error_kind.invalid_range(), 4));
+    assert(fails_with("\\q", regex_error_kind.invalid_escape(), 1));
+    assert(fails_with("(?<a>x)(?<a>y)", regex_error_kind.duplicate_group_name(), 12));
+    assert(fails_with("(?x)", regex_error_kind.unknown_flag(), 2));
+}
+
+@@test
+def matching_takes_linear_time(): unit {
+    // (a+)+$ against "aaaa...a!" is exponential for a backtracking matcher.
+    let r_evil: regex = compile("(a+)+$");
+    let evil_bytes: mutable vector u8 = [];
+    let i: mutable uint = 0;
+    while (i < 5000) { append(evil_bytes, 0x61); i := i + 1; }
+    append(evil_bytes, 0x21);
+    let evil: string = from_bytes(&evil_bytes);
+    assert(!regex_is_match(&r_evil, &evil));
+}

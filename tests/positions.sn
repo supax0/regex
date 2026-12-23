@@ -1,0 +1,43 @@
+// Positions of the matches and the groups, in bytes. The expected ranges are
+// those of the re module of CPython 3.13 over the UTF-8 bytes.
+import std.debug.assert;
+import std.process.panic;
+import regex.pattern;
+
+def compiled(pattern: string): regex {
+    match regex_compile(&pattern) with | result.ok(value) -> { return value; } | result.err(_) -> { panic("a valid pattern was refused"); };
+}
+
+@@test
+def a_search_that_starts_inside_the_text(): unit {
+    let pattern: regex = compiled("a(b)?(c)?");
+    assert(regex_pattern(&pattern) == "a(b)?(c)?");
+    let text: string = "ab ac a";
+    let starts: vector uint = [0, 3, 6];
+    let ends: vector uint = [2, 5, 7];
+    let begin: mutable uint = 0;
+    for i in 0..3 {
+        match regex_find_at(&pattern, &text, begin) with
+        | option.none -> { assert(false); }
+        | option.some(found) -> {
+            assert(regex_match_start(&found) == starts[i as uint] && regex_match_end(&found) == ends[i as uint]);
+            begin := regex_match_end(&found);
+        };
+    };
+    match regex_find_at(&pattern, &text, 7) with | option.some(_) -> { assert(false); } | option.none -> { };
+    match regex_find_at(&pattern, &text, 100) with | option.some(_) -> { assert(false); } | option.none -> { };
+}
+
+@@test
+def ranges_of_groups(): unit {
+    let pattern: regex = compiled("(س)(x)?(.)");
+    match regex_find(&pattern, &"..سص") with
+    | option.none -> { assert(false); }
+    | option.some(found) -> {
+        match regex_group_range(&found, 0) with | option.some((first, last)) -> { assert(first == 2 && last == 6); } | option.none -> { assert(false); };
+        match regex_group_range(&found, 1) with | option.some((first, last)) -> { assert(first == 2 && last == 4); } | option.none -> { assert(false); };
+        match regex_group_range(&found, 2) with | option.some(_) -> { assert(false); } | option.none -> { };
+        match regex_group_range(&found, 3) with | option.some((first, last)) -> { assert(first == 4 && last == 6); } | option.none -> { assert(false); };
+        match regex_group_range(&found, 4) with | option.some(_) -> { assert(false); } | option.none -> { };
+    };
+}
