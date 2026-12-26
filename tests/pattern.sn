@@ -5,12 +5,12 @@
 // empty matches, replacement with $n and ${name}, split, escape, the error
 // kinds with their offsets, and a pattern that takes exponential time in a
 // backtracking matcher, matched here in one pass.
-import std.debug.assert;
-import std.debug.location;
+import std.panicking;
+import std.panic.location;
 import regex.pattern;
-import std.text.compare;
-import std.text.from_bytes;
-import std.io.print;
+import std.str.traits;
+import std.string.from_bytes;
+import std.io.stdio.print;
 
 def compile(p: string): regex {
     match regex_compile(&p) with

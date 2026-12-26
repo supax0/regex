@@ -1,7 +1,6 @@
 // Positions of the matches and the groups, in bytes. The expected ranges are
 // those of the re module of CPython 3.13 over the UTF-8 bytes.
-import std.debug.assert;
-import std.process.panic;
+import std.panicking;
 import regex.pattern;
 
 def compiled(pattern: string): regex {
